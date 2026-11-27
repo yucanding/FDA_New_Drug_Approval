@@ -460,9 +460,9 @@ def main():
                          f'    🔗<a href="{item["link"]}">点击查看FDA公告</a>')
                 msg_blocks.append(block)
             
-            final_msg += "\n\n               \n\n".join(msg_blocks) + "\n\n#FDA #DrugApproval"
+            final_msg += "\n\n".join(msg_blocks) + "\n\n#FDA #DrugApproval"
             send_tg_message(final_msg)
-            
+
             with open(LAST_SUCCESS_FILE, "w") as f: f.write(today_str)
             with open(ID_FILE, "w") as f: f.write("\n".join(current_all_ids[-300:])) # 适当扩大保存容量
         else:
