@@ -388,7 +388,7 @@ def main():
         
             for row in tbody.find_all('tr'):
                 cols = row.find_all('td')
-                if len(cols) < 5: continue
+                if len(cols) < 6: continue
                 
                 # 1. 提取 Submission 和 Classification
                 sub_raw = cols[3].get_text(strip=True)
