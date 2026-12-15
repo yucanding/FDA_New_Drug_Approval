@@ -257,7 +257,7 @@ def investigate_first_announcement(symbol, company_name, start_date_str):
     try:
         ticker_obj = yf.Ticker(symbol)
         cik = str(ticker_obj.info.get('cik', '')).zfill(10)
-        sec_url = f"https://data.sec.gov/rss?cik={cik}&exclude=true&count=10" if cik != "0000000000" else None
+        sec_url = f"https://data.sec.gov/rss?cik={cik}&count=10" if cik != "0000000000" else None
     except: sec_url = None
 
     st_url = f"https://www.stocktitan.net/rss/news/{symbol}"
