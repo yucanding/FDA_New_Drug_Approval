@@ -191,9 +191,31 @@ def get_verified_stock_data(company_name):
                     or ''
                 ).upper()
 
-                first_word = words[0].upper() if words else ''
+                # 公司名称匹配：整词匹配，禁止子串命中
+                # （教训 2026-12-24：Ascent Pharms 的首词 ASCENT 子串命中
+                #  Ascentage Pharma 的 ASCENTAGE，误配 $AAPG）
+                def _tokens(name):
+                    return [t for t in re.split(r'[^A-Z0-9]+', name.upper()) if t]
 
-                if not first_word or first_word not in short_name:
+                def _word_hit(word, cand_tokens, allow_prefix=False):
+                    w = word.upper().rstrip('S')
+                    for t in cand_tokens:
+                        if t.rstrip('S') == w:
+                            return True
+                        # 前缀匹配只用于后续词（PHARM~PHARMACEUTICALS），
+                        # 首词必须整词相等，ASCENT 不得命中 ASCENTAGE
+                        if allow_prefix and len(w) >= 5 and t.startswith(w):
+                            return True
+                    return False
+
+                cand_tokens = _tokens(short_name)
+                core_words = [w for w in words if len(w) >= 3]
+                if not core_words or not _word_hit(core_words[0], cand_tokens):
+                    continue
+                # 核心名有第二个实词时，至少再命中一个，防同首词异公司
+                if len(core_words) >= 2 and not any(
+                        _word_hit(w, cand_tokens, allow_prefix=True)
+                        for w in core_words[1:]):
                     continue
 
                 # 获取股价和市值
