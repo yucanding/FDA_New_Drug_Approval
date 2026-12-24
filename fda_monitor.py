@@ -80,7 +80,102 @@ def get_detailed_action_date(appl_no):
     return None
 
 
+
+# ============================================================
+# 公司认亲第一层 SEC 名单 + 第二层子公司别名表（2026-12-24 新增）
+# 现有 Yahoo 搜索逻辑保留不动，只在这两层都没命中时才走它。
+# 第一层：SEC company_tickers.json 法定名称整词精确匹配；
+# 第二层：已知子公司 -> 母公司 ticker 别名表（新子公司名往这里补）。
+# ============================================================
+_SEC_TICKERS_CACHE = None
+
+# 子公司/旧名 -> 母公司 ticker（只收明确对应关系，不猜）
+SUBSIDIARY_ALIASES = {
+    "novartis pharma": "NVS",
+    "janssen": "JNJ",
+    "janssen pharma": "JNJ",
+    "merck sharp dohme": "MRK",
+    "astrazeneca pharma": "AZN",
+    "glaxosmithkline": "GSK",
+    "sanofi aventis": "SNY",
+    "teva pharma": "TEVA",
+    "teva pharma usa": "TEVA",
+    "pfizer ireland": "PFE",
+    "boehringer ingelheim": None,   # 未上市，明确不匹配
+    "ascent pharma": None,         # 未上市仿制药公司，勿配 AAPG/ASTI
+}
+
+_NAME_SUFFIXES = {
+    "INC", "CORP", "CORPORATION", "LTD", "LLC", "CO", "COMPANY", "PLC",
+    "GMBH", "SAS", "AG", "SE", "SA", "NV", "BV", "LP", "LLP", "THE",
+    "AND", "&", "GROUP", "HOLDINGS", "HOLDING", "INTERNATIONAL", "INTL",
+}
+
+_TOKEN_CANON = {"PHARM": "PHARMA", "PHARMS": "PHARMA",
+                "PHARMACEUTICAL": "PHARMA", "PHARMACEUTICALS": "PHARMA"}
+
+def _name_tokens(name):
+    toks = [t for t in re.split(r'[^A-Z0-9]+', (name or '').upper()) if t]
+    return [_TOKEN_CANON.get(t, t) for t in toks if t not in _NAME_SUFFIXES]
+
+def _sec_tickers():
+    global _SEC_TICKERS_CACHE
+    if _SEC_TICKERS_CACHE is None:
+        try:
+            r = requests.get(
+                "https://www.sec.gov/files/company_tickers.json",
+                headers={"User-Agent": "FDA monitor research contact@example.com"},
+                timeout=20)
+            r.raise_for_status()
+            _SEC_TICKERS_CACHE = list(r.json().values())
+        except Exception as e:
+            print(f"⚠️ SEC名单拉取失败，跳过第一层: {e}")
+            _SEC_TICKERS_CACHE = []
+    return _SEC_TICKERS_CACHE
+
+def _sec_or_alias_ticker(company_name):
+    """返回 (ticker, 命中层) 或 (None, None)；别名表标 None 表示明确未上市。"""
+    core = " ".join(_name_tokens(company_name)).lower()
+    # 第二层先查明确未上市/子公司，避免 SEC 层同名误配
+    for alias, ticker in SUBSIDIARY_ALIASES.items():
+        if core == alias or core.startswith(alias + " "):
+            return ticker, "alias"
+    # 第一层：SEC 法定名 token 集合与申请公司名完全一致才算命中
+    want = set(_name_tokens(company_name))
+    if len(want) >= 1:
+        for row in _sec_tickers():
+            if set(_name_tokens(row.get("title", ""))) == want:
+                return row.get("ticker"), "sec"
+    return None, None
+
+def _stock_data_for_ticker(ticker):
+    stock = yf.Ticker(ticker)
+    info = stock.info
+    fast = stock.fast_info
+    price, mcap = fast.last_price, fast.market_cap
+    if not price or not mcap or price <= 0 or mcap <= 0:
+        return None
+    return {"ticker": ticker,
+            "name": (info.get('shortName') or info.get('longName') or ticker).upper(),
+            "price": price, "market_cap": mcap / 1e9}
+
 def get_verified_stock_data(company_name):
+    # 第一/二层优先：SEC 精确匹配或子公司别名命中直接用，
+    # 明确未上市（别名表标 None）直接判无股票，不再走 Yahoo 模糊搜索；
+    # 两层都没命中才落到原有 Yahoo 逻辑（保留不动）。
+    _ticker, _layer = _sec_or_alias_ticker(company_name)
+    if _layer == "alias" and _ticker is None:
+        print(f"⏩ {company_name} 在别名表中标为未上市，跳过")
+        return None
+    if _ticker:
+        try:
+            data = _stock_data_for_ticker(_ticker)
+            if data:
+                print(f"✅ {_layer}层匹配: {company_name} -> {_ticker}")
+                return data
+        except Exception as e:
+            print(f"⚠️ {_layer}层 ticker {_ticker} 行情获取失败，落回原逻辑: {e}")
+
     try:
         # 1. 公司名称预处理
         core_name = re.sub(
